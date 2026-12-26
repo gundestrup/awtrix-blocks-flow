@@ -1,0 +1,454 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWTRIX text editor</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #f5f3ef; color: #222; }
+  canvas { display: block; width: 100%; max-width: 960px; background: #000; cursor: text;
+           border-radius: 6px; touch-action: none; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+  input, select, button, textarea { font: inherit; }
+  textarea { width: 100%; max-width: 960px; box-sizing: border-box; height: 300px;
+             font: 13px ui-monospace, Menlo, monospace; white-space: pre; }
+  #status { min-height: 1.4em; }
+  body { display: flex; gap: 16px; align-items: flex-start; }
+  nav { flex: 0 0 150px; }
+  nav h3 { font-size: 12px; text-transform: uppercase; margin: 12px 0 6px; display: flex; justify-content: space-between; }
+  nav ul { list-style: none; margin: 0; padding: 0; }
+  nav li button { width: 100%; text-align: left; border: 0; background: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+  nav li button.on { background: #b04a12; color: #fff; }
+  main { flex: 1; min-width: 0; }
+  .tabs button { border: 0; background: none; padding: 4px 10px; border-bottom: 3px solid transparent; cursor: pointer; }
+  .tabs button.on { border-color: #b04a12; font-weight: 600; }
+  #status.bad { color: #c00; font-weight: 600; }
+  #icons { max-width: 960px; margin: 10px 0; padding: 8px 12px; background: #fff; border-radius: 6px; }
+  #results, #mine { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  #results button, #mine button { display: flex; gap: 6px; align-items: center; }
+  #mine img { width: 24px; height: 24px; object-fit: contain; background: #000; image-rendering: pixelated; }
+</style>
+<link rel="stylesheet" href="style.css">
+
+<nav>
+  <p><a href="blocks.html">Build with blocks →</a></p>
+  <h3>Scripts <button id="new" title="New script">+</button></h3>
+  <ul id="scripts"></ul>
+  <h3>Modules <button id="newModule" title="New module">+</button></h3>
+  <ul id="modules"></ul>
+</nav>
+<main>
+<canvas id="panel" width="640" height="160" tabindex="0"></canvas>
+<div class="bar">
+  <label>Text <input id="text" size="18" placeholder="click the panel, then type"></label>
+  <label>Font <select id="font"></select></label>
+  <label>Colour <input id="color" type="color" value="#00ff00"></label>
+  <button id="remove">Delete selected</button>
+  <button id="gallery-open">Icon gallery</button>
+</div>
+<div id="status"></div>
+<div id="demo"></div>
+<div class="tabs"><button id="codeTab" class="on">Code</button><button id="dataTab">Data</button></div>
+<textarea id="code" spellcheck="false"></textarea>
+<div id="dataView" hidden>
+  <textarea id="data" spellcheck="false"></textarea>
+  <div class="bar">
+    <button id="saveData">Save data</button> <button id="reloadData">Reload</button>
+    <span>What the saved script keeps with store.set(). Saving restarts it.</span>
+  </div>
+</div>
+<div class="bar">
+  <label>Save as <input id="name" size="14" value="myscreen" maxlength="32"></label>
+  <button id="save">Save script</button>
+  <button id="copy">Copy script</button>
+</div>
+</main>
+
+<script src="gallery.js"></script>
+<script src="demo.js"></script>
+<script>
+// height: rows of a capital. top: rows from the top of a capital letter down to the baseline y. width: rough advance, for clicking.
+const FONTS = { 'small': { top: 5, width: 4, height: 5 }, 'matrix-light6': { top: 6, width: 4, height: 5 },
+                'large': { top: 6, width: 6, height: 7 }, 'matrix-chunky8x6': { top: 8, width: 6, height: 7 } };
+const PREVIEW = 'wysiwyg';
+const TEMPLATE = 'class Screen\n  def draw()\n    clear()\n  end\nend\n\nreturn Screen()\n';
+const MODULE_TEMPLATE = '# @module\nvar m = module("mymodule")\n\nm.greet = def ()\n  return "HI"\nend\n\nreturn m\n';
+const isModule = () => /^#\s*@module\b/m.test($('code').value);
+const TEXT = /^(\s*)text\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*0x([0-9a-fA-F]{6})\s*\)\s*$/;
+const FONT = /^\s*font\("([^"]+)"\)\s*$/;
+const ICON = /^(\s*)icon\(\s*"([A-Za-z0-9_-]+)"\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*$/;
+// A text line whose content is code, such as text(1, 6, self.label, 0xFFFFFF): it can be moved, not retyped.
+const EXPR = /^(\s*)text\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,(.+)\)\s*$/;
+
+const $ = id => document.getElementById(id);
+const canvas = $('panel'), ctx = canvas.getContext('2d');
+let W = 32, H = 8, pixels = [], selected = -1, cursor = { x: 1, y: 1 }, drag = null;
+let dirty = true, loaded = null, confirmName = null;
+let saved = TEMPLATE, leaving = null;
+
+for (const name in FONTS) $('font').add(new Option(name, name));
+
+const esc = s => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+const unesc = s => s.replace(/\\(.)/g, '$1');
+
+// The text() lines in the script are the objects you can move on the panel.
+function items() {
+  const found = [];
+  let font = 'small';
+  $('code').value.split('\n').forEach((line, i) => {
+    let m;
+    if ((m = line.match(FONT))) font = m[1];
+    else if ((m = line.match(TEXT)))
+      found.push({ line: i, indent: m[1], x: +m[2], y: +m[3], text: unesc(m[4]), color: m[5], font });
+    else if ((m = line.match(ICON)))
+      found.push({ line: i, indent: m[1], icon: m[2], x: +m[3], y: +m[4] });
+    else if ((m = line.match(EXPR)))
+      found.push({ line: i, indent: m[1], x: +m[2], y: +m[3], expr: m[4], text: '00000', font });
+  });
+  return found;
+}
+
+// Give every text() line its own font() line, so changing one never changes another.
+function normalise() {
+  const lines = $('code').value.split('\n');
+  for (const it of items().reverse())
+    if (!it.icon && !it.expr && !FONT.test(lines[it.line - 1] || '')) lines.splice(it.line, 0, `${it.indent}font("${it.font}")`);
+  $('code').value = lines.join('\n');
+}
+
+const textLine = it => `${it.indent}text(${it.x}, ${it.y}, "${esc(it.text)}", 0x${it.color.toUpperCase()})`;
+
+function update(index, change) {
+  normalise();
+  const it = items()[index];
+  if (!it) return;
+  if (it.icon || it.expr) {
+    Object.assign(it, { x: change.x ?? it.x, y: change.y ?? it.y });
+    const all = $('code').value.split('\n');
+    all[it.line] = it.icon ? `${it.indent}icon("${it.icon}", ${it.x}, ${it.y})` : `${it.indent}text(${it.x}, ${it.y},${it.expr})`;
+    $('code').value = all.join('\n');
+    return changed();
+  }
+  const top = it.y - (FONTS[it.font] || FONTS.small).top;
+  Object.assign(it, change);
+  // Keep the letters where they are, but move them up if a taller font would be cut off.
+  if (change.font) it.y = Math.max(0, Math.min(top, H - FONTS[it.font].height)) + FONTS[it.font].top;
+  const lines = $('code').value.split('\n');
+  lines[it.line - 1] = `${it.indent}font("${it.font}")`;
+  lines[it.line] = textLine(it);
+  $('code').value = lines.join('\n');
+  changed();
+}
+
+function add(text) {
+  normalise();
+  const lines = $('code').value.split('\n');
+  const last = items().pop();
+  const at = last ? last.line : lines.findIndex(l => /^\s*clear\(.*\)\s*$/.test(l));
+  if (at < 0) return say('Add a line with clear() in draw() first, so I know where to put the text.', true);
+  const font = $('font').value;
+  const it = { indent: lines[at].match(/^\s*/)[0], x: cursor.x, y: Math.max(0, Math.min(cursor.y, H - FONTS[font].height)) + FONTS[font].top,
+               text, color: $('color').value.slice(1), font };
+  lines.splice(at + 1, 0, `${it.indent}font("${font}")`, textLine(it));
+  $('code').value = lines.join('\n');
+  selected = items().length - 1;
+  changed();
+}
+
+function remove() {
+  normalise();
+  const it = items()[selected];
+  if (!it) return;
+  const lines = $('code').value.split('\n');
+  if (it.icon || it.expr) lines.splice(it.line, 1); else lines.splice(it.line - 1, 2);
+  $('code').value = lines.join('\n');
+  if (it.icon && !items().some(o => o.icon === it.icon)) listIcon(it.icon, false);
+  selected = -1;
+  $('text').value = '';
+  changed();
+}
+
+// The "# @icons" header makes the icon travel with the script.
+function listIcon(name, wanted) {
+  const lines = $('code').value.split('\n');
+  const at = lines.findIndex(l => /^#\s*@icons\s/.test(l));
+  const names = at < 0 ? [] : lines[at].replace(/^#\s*@icons\s+/, '').split(/[\s,]+/).filter(n => n && n !== name);
+  if (wanted) names.push(name);
+  if (at >= 0) lines.splice(at, 1);
+  if (names.length) lines.splice(Math.max(at, 0), 0, '# @icons ' + names.join(', '));
+  $('code').value = lines.join('\n');
+}
+
+async function placeIcon(name) {
+  // Only list icons the Hub has: it cannot fetch your own files.
+  const onHub = await Gallery.onHub(name);
+  normalise();
+  let lines = $('code').value.split('\n');
+  const clear = () => lines.findIndex(l => /^\s*clear\(.*\)\s*$/.test(l));
+  if (clear() < 0) return say('Add a line with clear() in draw() first.', true);
+  if (onHub) listIcon(name, true);
+  lines = $('code').value.split('\n');
+  const last = items().pop();
+  const at = last ? last.line : clear();
+  lines.splice(at + 1, 0, `${lines[at].match(/^\s*/)[0]}icon("${name}", 0, 0)`);
+  $('code').value = lines.join('\n');
+  select(items().length - 1);
+  changed();
+  canvas.focus();
+}
+
+function box(it) {
+  if (it.icon) { const [w, h] = Gallery.sizes[it.icon] || [8, 8]; return { x: it.x, y: it.y, w, h }; }
+  const f = FONTS[it.font] || FONTS.small;
+  return { x: it.x, y: it.y - f.top, w: Math.max(1, [...it.text].length * f.width - 1), h: f.height };
+}
+
+function select(index) {
+  selected = index;
+  const it = items()[index];
+  if (it && !it.icon && !it.expr) {
+    $('text').value = it.text;
+    if (FONTS[it.font]) $('font').value = it.font;
+    $('color').value = '#' + it.color.toLowerCase();
+    cursor = { x: it.x, y: box(it).y };
+  } else $('text').value = '';
+  $('text').disabled = !!(it?.icon || it?.expr);
+  paint();
+}
+
+function paint() {
+  const s = 20;
+  if (canvas.width !== W * s || canvas.height !== H * s) { canvas.width = W * s; canvas.height = H * s; }
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < W * H; i++) {
+    ctx.fillStyle = pixels[i] ? '#' + pixels[i].toString(16).padStart(6, '0') : '#161616';
+    ctx.fillRect((i % W) * s, Math.floor(i / W) * s, s - 2, s - 2);
+  }
+  ctx.lineWidth = 2;
+  const it = items()[selected];
+  if (it) {
+    const b = box(it);
+    ctx.strokeStyle = '#fff';
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(b.x * s - 1, b.y * s - 1, b.w * s, b.h * s);
+    ctx.setLineDash([]);
+  } else {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cursor.x * s, cursor.y * s, 3, 5 * s - 2);
+  }
+}
+
+function say(message, bad) {
+  $('status').textContent = message;
+  $('status').className = bad ? 'bad' : '';
+}
+
+async function api(method, path, body, type) {
+  const reply = await fetch('/api/v1/' + path,
+    { method, body, headers: body ? { 'Content-Type': type || 'application/json' } : {} });
+  const isScript = method === 'GET' && path.startsWith('apps/script/');
+  if (!reply.ok) throw new Error('Emulator answered ' + reply.status);
+  return isScript ? reply.text() : reply.json();
+}
+
+function changed() { dirty = true; Demo.update($('code').value); paint(); }
+
+// One loop does all the talking to the emulator, so requests never overtake each other.
+async function tick() {
+  try {
+    if (dirty && isModule()) {
+      dirty = false;
+      say('A module draws nothing. Save it, then open a script that imports it.');
+    } else if (dirty) {
+      dirty = false;
+      const r = await api('PUT', 'apps/script/' + PREVIEW, Demo.apply($('code').value), 'text/plain');
+      if (r.error) say(`Script error, line ${r.error.line}: ${r.error.message}`, true);
+      else if (items().length) say('Drag text to move it. Arrow keys on the panel move it one pixel.');
+      else say('Click on the panel and type. Only lines like text(1, 6, "hi", 0x00FF00) can be dragged.');
+    }
+    await api('PUT', 'apps/active', JSON.stringify({ name: PREVIEW, fast: true })).catch(() => {});
+    await new Promise(r => setTimeout(r, 80));
+    const d = await api('GET', 'display/screen');
+    W = d.width; H = d.height; pixels = d.pixels;
+    paint();
+  } catch (e) {
+    say(e.message + '. Is the emulator running (./start.sh)?', true);
+    dirty = true;
+  }
+  setTimeout(tick, 250);
+}
+
+function cell(event) {
+  const r = canvas.getBoundingClientRect();
+  return { x: Math.floor((event.clientX - r.left - canvas.clientLeft) / canvas.clientWidth * W),
+           y: Math.floor((event.clientY - r.top - canvas.clientTop) / canvas.clientHeight * H) };
+}
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const p = cell(e);
+  const all = items();
+  const hit = all.findIndex(it => { const b = box(it);
+    return p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h; });
+  if (hit >= 0) {
+    select(hit);
+    drag = { dx: p.x - all[hit].x, dy: p.y - all[hit].y };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.focus();
+  } else {
+    // A new text starts here. Keep it on the panel if the font still fits.
+    cursor = { x: p.x, y: Math.min(p.y, Math.max(0, H - 5)) };
+    select(-1);
+    $('text').focus();
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  const it = drag && items()[selected];
+  if (!it) return;
+  const p = cell(e), x = p.x - drag.dx, y = p.y - drag.dy;
+  if (x !== it.x || y !== it.y) update(selected, { x, y });
+});
+canvas.addEventListener('pointerup', () => drag = null);
+canvas.addEventListener('keydown', e => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const it = items()[selected];
+  if (step && it) { e.preventDefault(); update(selected, { x: it.x + step[0], y: it.y + step[1] }); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && it) { e.preventDefault(); remove(); }
+});
+
+$('text').addEventListener('input', e => {
+  if (selected >= 0) update(selected, { text: e.target.value });
+  else if (e.target.value) add(e.target.value);
+});
+$('font').addEventListener('change', e => { if (selected >= 0) update(selected, { font: e.target.value }); });
+$('color').addEventListener('input', e => { if (selected >= 0) update(selected, { color: e.target.value.slice(1) }); });
+$('remove').addEventListener('click', remove);
+$('code').addEventListener('input', () => {
+  if (selected >= items().length) selected = -1;
+  select(selected);
+  changed();
+});
+
+function reset(code, name) {
+  $('code').value = saved = code;
+  $('name').value = name;
+  confirmName = leaving = null;
+  select(-1);
+  showTab('code');
+  changed();
+}
+
+// Ask for a second click before throwing away unsaved edits.
+function mayLeave(target) {
+  if ($('code').value === saved || leaving === target) return true;
+  leaving = target;
+  say('You have unsaved changes. Click again to discard them.', true);
+  return false;
+}
+
+async function refreshList() {
+  const list = await api('GET', 'apps');
+  for (const [id, origin] of [['scripts', 'script'], ['modules', 'module']])
+    $(id).replaceChildren(...list.filter(a => a.origin === origin && a.name !== PREVIEW && a.name !== 'blocks-preview').map(a => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.textContent = a.name + (a.error ? ' ⚠' : '');
+      b.className = a.name === loaded ? 'on' : '';
+      b.onclick = () => open(a.name);
+      li.append(b);
+      return li;
+    }));
+}
+
+async function open(name) {
+  if (!mayLeave(name)) return;
+  const code = await api('GET', 'apps/script/' + name);
+  loaded = name;
+  reset(code, name);
+  await refreshList();
+  await loadData();
+}
+
+async function start(template, name) {
+  if (!mayLeave('new ' + name)) return;
+  loaded = null;
+  reset(template, name);
+  await mirrorData({});
+  await refreshList();
+}
+$('new').addEventListener('click', () => start(TEMPLATE, 'myscreen'));
+$('newModule').addEventListener('click', () => start(MODULE_TEMPLATE, 'mymodule'));
+
+// The preview app has its own store: give it the same data as the script being edited.
+async function mirrorData(data) {
+  try {
+    const old = await api('GET', `apps/${PREVIEW}/data`);
+    const body = {};
+    for (const key in old) body[key] = null;
+    Object.assign(body, data);
+    if (Object.keys(body).length) await api('PATCH', `apps/${PREVIEW}/data`, JSON.stringify(body));
+  } catch (e) {}   // no preview app yet, or a key the script declares as a setting
+}
+
+let storedData = {};
+async function loadData() {
+  storedData = {};
+  if (loaded && !isModule())
+    try { storedData = await api('GET', `apps/${loaded}/data`); } catch (e) {}
+  $('data').value = JSON.stringify(storedData, null, 2);
+  await mirrorData(storedData);
+}
+
+function showTab(tab) {
+  $('code').hidden = tab !== 'code';
+  $('dataView').hidden = tab !== 'data';
+  $('codeTab').className = tab === 'code' ? 'on' : '';
+  $('dataTab').className = tab === 'data' ? 'on' : '';
+}
+$('codeTab').addEventListener('click', () => showTab('code'));
+$('dataTab').addEventListener('click', () => {
+  if (!loaded || isModule()) return say('Data belongs to a saved script. Open or save one first.', true);
+  showTab('data');
+});
+$('reloadData').addEventListener('click', loadData);
+$('saveData').addEventListener('click', async () => {
+  let next;
+  try { next = JSON.parse($('data').value); } catch (e) { return say('Not valid JSON: ' + e.message, true); }
+  if (!next || typeof next !== 'object' || Array.isArray(next)) return say('Data must be a JSON object { ... }.', true);
+  const body = { ...next };
+  for (const key in storedData) if (!(key in next)) body[key] = null;
+  try {
+    if (Object.keys(body).length) await api('PATCH', `apps/${loaded}/data`, JSON.stringify(body));
+    await loadData();
+    say('Data saved.');
+  } catch (e) { say(e.message, true); }
+});
+
+$('save').addEventListener('click', async () => {
+  const name = $('name').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name) || name === PREVIEW)
+    return say('Use letters, digits, _ or - in the name.', true);
+  if (name !== loaded && confirmName !== name && (await api('GET', 'apps')).some(a => a.name === name)) {
+    confirmName = name;
+    return say(`"${name}" already exists. Press Save again to replace it.`, true);
+  }
+  const r = await api('PUT', 'apps/script/' + name, $('code').value, 'text/plain');
+  loaded = name;
+  confirmName = null;
+  saved = $('code').value;
+  await refreshList();
+  await loadData();
+  dirty = true;
+  say(r.error ? `Saved, but line ${r.error.line}: ${r.error.message}` : `Saved "${name}" in the emulator.`, !!r.error);
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('code').value); say('Script copied.'); }
+  catch (e) { $('code').select(); say('Press Cmd-C to copy the selected script.'); }
+});
+
+reset(TEMPLATE, 'myscreen');
+refreshList().catch(() => {});
+Gallery.refresh().then(paint).catch(() => {});
+Demo.mount($('demo'), () => dirty = true);
+Demo.update($('code').value);
+$('gallery-open').addEventListener('click', () => Gallery.open(placeIcon, W, H));
+tick();
+</script>

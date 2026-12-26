@@ -1,0 +1,4 @@
+# Upstream firmware source, cloned separately (its own license)
+awtrix-ng/
+.DS_Store
+__pycache__/

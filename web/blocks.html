@@ -1,0 +1,523 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AWTRIX blocks</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; background: #f5f3ef; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; }
+  canvas { display: block; width: min(640px, 100% - 24px); margin: 0 12px; background: #000; border-radius: 6px; }
+  #status { padding: 4px 12px; min-height: 1.4em; }
+  #status.bad { color: #c00; font-weight: 600; }
+  #blocks { flex: 1; min-height: 360px; }
+  #code { margin: 0; padding: 8px 12px; max-height: 180px; overflow: auto; background: #fff; font-size: 12px; }
+  input, select, button { font: inherit; }
+</style>
+<link rel="stylesheet" href="style.css">
+<header>
+  <a href="editor.html">← Editor</a>
+  <label>Open <select id="open"></select></label>
+  <label>Save as <input id="name" size="14" value="myblocks" maxlength="32"></label>
+  <button id="save">Save script</button>
+  <button id="copy">Copy script</button>
+  <button id="new">New</button>
+  <button id="place-open">+ Data on panel</button>
+  <button id="gallery-open">+ Icon</button>
+</header>
+<dialog id="place"><form method="dialog">
+  <label>Data from <select id="p-kind">
+    <option value="http">Web address</option><option value="mqtt">MQTT topic</option>
+    <option value="sensor">Sensor on the clock</option><option value="clock">Time</option><option value="saved">Saved value</option>
+  </select></label>
+  <label data-for="http">Address <input id="p-url" size="28" value="https://example.com/data.json"></label>
+  <label data-for="http">Field <input id="p-field" value="temperature"></label>
+  <label data-for="http">Every (seconds) <input id="p-every" type="number" min="1" value="300"></label>
+  <label data-for="mqtt">Topic <input id="p-topic" value="home/temp"></label>
+  <label data-for="sensor">Sensor <select id="p-sensor"><option>temperature</option><option>humidity</option><option>light</option><option>battery</option></select></label>
+  <label data-for="saved">Name <input id="p-saved" value="count"></label>
+  <label>Text before <input id="p-before"></label>
+  <label>Text after <input id="p-after" placeholder="e.g. °"></label>
+  <button value="ok" class="primary">Place on panel</button> <button value="">Cancel</button>
+</form></dialog>
+<canvas id="panel" width="640" height="160" tabindex="0" title="Drag text, icons and boxes to move them"></canvas>
+<div id="status"></div>
+<div id="demo"></div>
+<div id="blocks"></div>
+<details><summary style="padding:4px 12px">Script</summary><pre id="code"></pre></details>
+
+<script src="vendor/blockly/blockly_compressed.js"></script>
+<script src="vendor/blockly/blocks_compressed.js"></script>
+<script src="vendor/blockly/en.js"></script>
+<script src="gallery.js"></script>
+<script src="demo.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PREVIEW = 'blocks-preview';
+const MARK = '#blocks:';   // the block layout travels as a comment on the last line
+
+const list = names => names.map(n => [n, n]);
+const COLOURS = [['green', '0x00FF00'], ['white', '0xFFFFFF'], ['red', '0xFF0000'], ['orange', '0xFF8000'],
+  ['yellow', '0xFFFF00'], ['blue', '0x0060FF'], ['cyan', '0x00FFFF'], ['pink', '0xFF00A0'], ['grey', '0x505050']];
+const FONTS = [['small', 'small'], ['matrix', 'matrix-light6'], ['large', 'large'], ['chunky', 'matrix-chunky8x6']];
+const BASELINE = { 'small': 5, 'matrix-light6': 6, 'large': 6, 'matrix-chunky8x6': 8 };
+
+// ---- block definitions ----
+const value = name => ({ type: 'input_value', name });
+const dummy = { type: 'input_dummy' };
+const body = name => ({ type: 'input_statement', name });
+const drop = (name, options) => ({ type: 'field_dropdown', name, options });
+const word = (name, text) => ({ type: 'field_input', name, text });
+const num = (name, v, min, max) => ({ type: 'field_number', name, value: v, min, max, precision: 1 });
+const hat = (type, message0, args0, colour, tooltip) =>
+  ({ type, message0, args0, message1: '%1', args1: [body('DO')], colour, tooltip });
+const step = (type, message0, args0, colour, tooltip) =>
+  ({ type, message0, args0, colour, tooltip, previousStatement: null, nextStatement: null, inputsInline: true });
+const out = (type, message0, args0, colour, tooltip) =>
+  ({ type, message0, args0, colour, tooltip, output: null, inputsInline: true });
+
+Blockly.common.defineBlocksWithJsonArray([
+  hat('on_draw', 'draw on the panel', [], 20, 'Runs for every picture, about 40 times a second.'),
+  hat('on_start', 'when the app starts', [], 20, 'Runs once.'),
+  hat('every', 'every %1 seconds', [num('S', 60, 1, 86400)], 20, 'Runs even when the app is not shown.'),
+  hat('on_mqtt', 'when MQTT topic %1 arrives, save it as %2', [word('TOPIC', 'home/temp'), word('VAR', 'temp')], 230,
+      'Needs an MQTT broker set up on the clock.'),
+  step('scroll', 'scrolling text %1 colour %2', [value('V'), value('C')], 160),
+  step('icon', 'icon %1 at x %2 y %3', [word('NAME', 'electricitymeter'), value('X'), value('Y')], 160,
+      'The icon must be installed. Add it in the Editor page.'),
+  step('box', 'box x %1 y %2 width %3 height %4 colour %5',
+    [value('X'), value('Y'), value('W'), value('H'), value('C')], 160),
+  step('progress', 'progress bar %1 %% colour %2', [value('V'), value('C')], 160),
+  step('chart', 'bar chart of history, colour %1', [value('C')], 160),
+  step('effect', 'background effect %1', [drop('E', list(['Plasma', 'Matrix', 'Fireworks', 'ColorWaves', 'TwinklingStars',
+    'Ripple', 'Radar', 'Pacifica', 'PingPong', 'Snake', 'TheaterChase', 'BrickBreaker']))], 290),
+  step('overlay', 'weather on top %1', [drop('E', list(['rain', 'snow', 'drizzle', 'storm', 'thunder', 'frost']))], 290),
+  { ...step('blink', 'blink every %1 ms', [num('MS', 500, 50, 60000)], 290), message1: '%1', args1: [body('DO')] },
+  out('rainbow', 'rainbow colour', [], 290),
+  out('moving', 'moving number %1 to %2 in %3 seconds', [num('A', 0, -200, 200), num('B', 31, -200, 200), num('S', 3, 1, 3600)], 290),
+  out('colour', 'colour %1', [drop('C', COLOURS)], 290),
+  step('fetch', 'fetch %1 take field %2 save as %3', [word('URL', 'http://127.0.0.1:8080/api/v1/device'),
+    word('FIELD', 'uptimeSeconds'), word('VAR', 'data')], 230,
+    'Use inside "every … seconds". Leave the field empty to keep the whole answer.'),
+  out('get', 'value %1', [word('VAR', 'data')], 230, 'A value from fetch, MQTT or "set". 0 until it arrives.'),
+  step('set', 'set value %1 to %2', [word('VAR', 'data'), value('V')], 230),
+  step('remember', 'add %1 to history', [value('V')], 230, 'Keeps the last 16 numbers for the chart.'),
+  step('save', 'save %1 as %2 on the clock', [value('V'), word('KEY', 'count')], 230, 'Survives a restart.'),
+  out('saved', 'saved %1', [word('KEY', 'count')], 230),
+  out('sensor', 'sensor %1', [drop('S', [['temperature', 'temperature'], ['humidity', 'humidity'],
+    ['light', 'light'], ['battery', 'battery']])], 230, '0 if the clock has no such sensor (the emulator has none).'),
+  out('clock', 'time %1', [drop('T', [['hh:mm', 'hhmm'], ['hour', 'hour'], ['minute', 'minute'], ['second', 'second']])], 230),
+  out('join', 'join %1 %2', [value('A'), value('B')], 160),
+  out('rounded', 'round %1', [value('V')], 210),
+  step('dot', 'dot at x %1 y %2 colour %3', [value('X'), value('Y'), value('C')], 160),
+  step('line', 'line from x %1 y %2 to x %3 y %4 colour %5', [value('X'), value('Y'), value('X2'), value('Y2'), value('C')], 160),
+  step('frame', 'frame x %1 y %2 width %3 height %4 colour %5', [value('X'), value('Y'), value('W'), value('H'), value('C')], 160),
+  step('ring', '%1 circle at x %2 y %3 radius %4 colour %5',
+    [drop('KIND', [['hollow', 'circle'], ['filled', 'circle_fill']]), value('X'), value('Y'), value('R'), value('C')], 160),
+  step('linechart', 'line chart of history, colour %1', [value('C')], 160),
+  hat('on_button', 'when %1 button is pressed', [drop('BTN', list(['select', 'left', 'right']))], 20,
+      'While this app is on screen.'),
+  step('notify', 'send notification %1 colour %2', [value('V'), value('C')], 45,
+      'Interrupts the other apps. Do not put it in "draw on the panel".'),
+  step('melody', 'play melody %1', [word('TUNE', 'beep:d=8,o=5,b=140:c,e,g')], 45, 'RTTTL text. The emulator is silent.'),
+  step('rotate', '%1', [drop('DO', [['go to next app', 'next'], ['go to previous app', 'previous'], ['show this app now', 'show']])], 45),
+  out('mix', 'colour red %1 green %2 blue %3', [num('R', 255, 0, 255), num('G', 128, 0, 255), num('B', 0, 0, 255)], 290),
+  out('random', 'random number %1 to %2', [num('A', 1, -9999, 9999), num('B', 10, -9999, 9999)], 210),
+  out('date', 'date %1', [drop('T', list(['day', 'month', 'year', 'weekday']))], 230, 'weekday: 0 is Sunday.'),
+  out('setting', 'setting %1 default %2', [word('KEY', 'city'), word('DEF', 'Aarhus')], 230,
+      'A value you can change in the clock web page without editing the script.'),
+]);
+
+// ---- Berry generator ----
+const berry = new Blockly.Generator('Berry');
+const str = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
+const id = s => String(s).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 20) || 'x';
+const val = (b, name, fallback) => berry.valueToCode(b, name, 0) || fallback;
+const inside = (b, name) => berry.statementToCode(b, name);
+let vars, usesHistory, settings;
+const member = name => { const v = 'v_' + id(name); vars.add(v); return 'self.' + v; };
+
+berry.scrub_ = (block, code, thisOnly) => {
+  const next = block.nextConnection && block.nextConnection.targetBlock();
+  return next && !thisOnly ? code + berry.blockToCode(next) : code;
+};
+const g = berry.forBlock;
+g.math_number = b => [String(Number(b.getFieldValue('NUM'))), 0];
+g.text = b => [str(b.getFieldValue('TEXT')), 0];
+g.logic_boolean = b => [b.getFieldValue('BOOL') === 'TRUE' ? 'true' : 'false', 0];
+g.logic_compare = b => [`(${val(b, 'A', '0')} ${{ EQ: '==', NEQ: '!=', LT: '<', LTE: '<=', GT: '>', GTE: '>=' }[b.getFieldValue('OP')]} ${val(b, 'B', '0')})`, 0];
+g.logic_operation = b => [`(${val(b, 'A', 'false')} ${b.getFieldValue('OP') === 'AND' ? '&&' : '||'} ${val(b, 'B', 'false')})`, 0];
+g.math_arithmetic = b => {
+  const op = b.getFieldValue('OP'), a = val(b, 'A', '0'), c = val(b, 'B', '0');
+  if (op === 'POWER') return [`math.pow(${a}, ${c})`, 0];
+  return [`(${a} ${{ ADD: '+', MINUS: '-', MULTIPLY: '*', DIVIDE: '/' }[op]} ${c})`, 0];
+};
+g.controls_if = b => {
+  let code = '';
+  for (let i = 0; b.getInput('IF' + i); i++)
+    code += `${i ? 'elif' : 'if'} ${val(b, 'IF' + i, 'false')}\n${inside(b, 'DO' + i)}`;
+  if (b.getInput('ELSE')) code += 'else\n' + inside(b, 'ELSE');
+  return code + 'end\n';
+};
+g.colour = b => [b.getFieldValue('C'), 0];
+g.rainbow = () => ['hsv((now_ms() / 10) % 360, 100, 100)', 0];
+g.moving = b => {
+  const a = b.getFieldValue('A'), z = b.getFieldValue('B'), ms = b.getFieldValue('S') * 1000;
+  return [`(${a} + (${z - a}) * (now_ms() % ${ms}) / ${ms})`, 0];
+};
+g.get = b => [member(b.getFieldValue('VAR')), 0];
+g.set = b => `${member(b.getFieldValue('VAR'))} = ${val(b, 'V', '0')}\n`;
+g.saved = b => [`store.get(${str(id(b.getFieldValue('KEY')))}, 0)`, 0];
+g.save = b => `store.set(${str(id(b.getFieldValue('KEY')))}, ${val(b, 'V', '0')})\n`;
+g.sensor = b => { const s = 'sensor.' + b.getFieldValue('S') + '()'; return [`(${s} == nil ? 0 : ${s})`, 0]; };
+g.clock = b => [b.getFieldValue('T') === 'hhmm' ? 'format("%02d:%02d", hour(), minute())' : b.getFieldValue('T') + '()', 0];
+g.join = b => [`str(${val(b, 'A', '""')}) + str(${val(b, 'B', '""')})`, 0];
+g.rounded = b => [`round(${val(b, 'V', '0')})`, 0];
+g.scroll = b => `scroll_text(str(${val(b, 'V', '""')}), ${val(b, 'C', '0x00FF00')})\n`;
+g.icon = b => `icon(${str(b.getFieldValue('NAME'))}, ${val(b, 'X', '0')}, ${val(b, 'Y', '0')})\n`;
+g.box = b => `rect_fill(${val(b, 'X', '0')}, ${val(b, 'Y', '0')}, ${val(b, 'W', '4')}, ${val(b, 'H', '4')}, ${val(b, 'C', '0x00FF00')})\n`;
+g.progress = b => `progress(${val(b, 'V', '0')}, ${val(b, 'C', '0x00FF00')})\n`;
+g.remember = b => { usesHistory = true; return `self.history.push(${val(b, 'V', '0')})\nif size(self.history) > 16 self.history.remove(0) end\n`; };
+g.chart = b => { usesHistory = true; return `bar_chart(self.history, ${val(b, 'C', '0x00FF00')})\n`; };
+g.effect = b => `effect(${str(b.getFieldValue('E'))})\n`;
+g.overlay = b => `overlay(${str(b.getFieldValue('E'))})\n`;
+g.blink = b => { const ms = b.getFieldValue('MS'); return `if now_ms() % ${ms * 2} < ${ms}\n${inside(b, 'DO')}end\n`; };
+const xy = (b, names) => names.map(n => val(b, n, '0')).join(', ');
+g.dot = b => `pixel(${xy(b, ['X', 'Y'])}, ${val(b, 'C', '0x00FF00')})\n`;
+g.line = b => `line(${xy(b, ['X', 'Y', 'X2', 'Y2'])}, ${val(b, 'C', '0x00FF00')})\n`;
+g.frame = b => `rect(${xy(b, ['X', 'Y', 'W', 'H'])}, ${val(b, 'C', '0x00FF00')})\n`;
+g.ring = b => `${b.getFieldValue('KIND')}(${xy(b, ['X', 'Y', 'R'])}, ${val(b, 'C', '0x00FF00')})\n`;
+g.linechart = b => { usesHistory = true; return `line_chart(self.history, ${val(b, 'C', '0x00FF00')})\n`; };
+g.notify = b => `notify({'text': str(${val(b, 'V', '""')}), 'textColor': ${val(b, 'C', '0xFFFFFF')}})\n`;
+g.melody = b => `sound.play({'rtttl': ${str(b.getFieldValue('TUNE'))}})\n`;
+g.rotate = b => `rotation.${b.getFieldValue('DO')}()\n`;
+g.mix = b => [`rgb(${b.getFieldValue('R')}, ${b.getFieldValue('G')}, ${b.getFieldValue('B')})`, 0];
+g.random = b => {
+  const a = Math.round(b.getFieldValue('A')), z = Math.round(b.getFieldValue('B'));
+  return [`(${Math.min(a, z)} + math.rand() % ${Math.abs(z - a) + 1})`, 0];
+};
+g.date = b => [b.getFieldValue('T') + '()', 0];
+g.setting = b => {
+  const key = id(b.getFieldValue('KEY')).replace(/^(\d)/, '_$1'), def = b.getFieldValue('DEF').replace(/["\r\n]/g, '');
+  const type = /^-?\d+(\.\d+)?$/.test(def) ? 'number' : 'text';
+  if (!settings.has(key)) settings.set(key, `# @config ${key} ${type} "${key}" default="${def}"\n`);
+  return [`store.get(${str(key)})`, 0];
+};
+g.fetch = b => {
+  const target = member(b.getFieldValue('VAR')), field = b.getFieldValue('FIELD').trim();
+  const opts = field ? `{'find': ${str('"' + field + '":')}, 'keep': 64}` : `{'cap': 256}`;
+  const take = field
+    ? `  var m = re.search(":\\\\s*\\"?([^,\\"}\\\\]]*)", answer)\n  if m != nil ${target} = num(m[1], m[1]) end\n`
+    : `  ${target} = num(answer, answer)\n`;
+  return `http.get(${str(b.getFieldValue('URL'))}, def (answer, status)\n  if answer == nil return end\n${take}end, ${opts})\n`;
+};
+
+Blockly.common.defineBlocksWithJsonArray([
+  step('show', 'show %1 at x %2 top %3 colour %4 font %5',
+    [value('V'), value('X'), value('Y'), value('C'), drop('F', FONTS)], 160),
+  { type: 'text', message0: '“ %1 ”', args0: [word('TEXT', 'HI')], output: null, colour: 160 },
+]);
+g.show = b => {
+  const font = b.getFieldValue('F');
+  return `font(${str(font)})\ntext(${val(b, 'X', '0')}, ${val(b, 'Y', '0')} + ${BASELINE[font]}, str(${val(b, 'V', '""')}), ${val(b, 'C', '0x00FF00')})\n`;
+};
+
+// With demo data the preview runs "every" blocks each second, so you need not wait.
+function generate(demo) {
+  vars = new Set();
+  usesHistory = false;
+  settings = new Map();
+  const buttons = {};
+  const parts = { on_draw: '', on_start: '', setup: '' }, timers = [];
+  // Statements of a top block go straight into a method, so take off Blockly's extra indent.
+  const flat = block => inside(block, 'DO').replace(/^ {2}/gm, '');
+  for (const block of workspace.getTopBlocks(true)) {
+    if (!block.isEnabled()) continue;
+    if (block.type === 'on_draw' || block.type === 'on_start') parts[block.type] += flat(block);
+    if (block.type === 'every') timers.push([demo ? 1 : block.getFieldValue('S'), flat(block)]);
+    if (block.type === 'on_button') {
+      const name = block.getFieldValue('BTN');
+      buttons[name] = (buttons[name] || '') + flat(block);
+    }
+    if (block.type === 'on_mqtt') {
+      const target = member(block.getFieldValue('VAR'));
+      parts.setup += `mqtt.subscribe(${str(block.getFieldValue('TOPIC'))}, def (topic, payload)\n  ${target} = num(payload, payload)\n${inside(block, 'DO')}end)\n`;
+    }
+  }
+  const indent = (text, n) => text.replace(/^(?=.)/gm, ' '.repeat(n));
+  const members = [...vars, ...(usesHistory ? ['history'] : []), ...timers.map((t, i) => 'wait' + i)];
+  const all = parts.on_draw + parts.on_start + parts.setup + timers.map(t => t[1]).join('') + Object.values(buttons).join('');
+  let code = '# @name  Blocks\n' + [...settings.values()].join('');
+  if (all.includes('math.')) code += 'import math\n';
+  code += 'class Blocks\n';
+  if (members.length) code += `  var ${members.join(', ')}\n  def init()\n` + members.map(m =>
+    `    self.${m} = ${m === 'history' ? '[]' : '0'}\n`).join('') + '  end\n';
+  const method = (name, text) => `  def ${name}()\n${indent(text, 4)}  end\n`;
+  if (parts.setup || parts.on_start) code += method('setup', parts.setup + parts.on_start);
+  if (timers.length) code += method('loop', timers.map(([s, text], i) =>
+    `if self.wait${i} <= 0\n  self.wait${i} = ${s}\n${indent(text, 2)}end\nself.wait${i} -= 1\n`).join(''));
+  code += method('draw', 'clear()\n' + parts.on_draw);
+  if (Object.keys(buttons).length)
+    code += '  def on_button(btn)\n' + Object.entries(buttons).map(([name, text]) =>
+      `    if btn == "${name}"\n${indent(text, 6)}      return true\n    end\n`).join('') + '  end\n';
+  return code + 'end\n\nreturn Blocks()\n';
+}
+
+// ---- workspace ----
+const n = v => ({ shadow: { type: 'math_number', fields: { NUM: v } } });
+const t = v => ({ shadow: { type: 'text', fields: { TEXT: v } } });
+const c = v => ({ shadow: { type: 'colour', fields: { C: v } } });
+const item = (type, inputs) => ({ kind: 'block', type, inputs });
+const group = (name, colour, contents) => ({ kind: 'category', name, colour: String(colour), contents });
+const toolbox = { kind: 'categoryToolbox', contents: [
+  group('Start', 20, [item('on_draw'), item('every'), item('on_start'), item('on_button')]),
+  group('Show', 160, [item('show', { V: t('HI'), X: n(1), Y: n(1), C: c('0x00FF00') }),
+    item('scroll', { V: t('Hello from blocks'), C: c('0xFFFFFF') }), item('icon', { X: n(0), Y: n(0) }),
+    item('box', { X: n(0), Y: n(7), W: n(8), H: n(1), C: c('0x0060FF') }), item('progress', { V: n(50), C: c('0x00FF00') }),
+    item('chart', { C: c('0x00FFFF') }),
+    item('linechart', { C: c('0x00FFFF') }), item('dot', { X: n(0), Y: n(0), C: c('0xFFFFFF') }),
+    item('line', { X: n(0), Y: n(7), X2: n(31), Y2: n(7), C: c('0x0060FF') }),
+    item('frame', { X: n(0), Y: n(0), W: n(32), H: n(8), C: c('0x505050') }),
+    item('ring', { X: n(4), Y: n(4), R: n(3), C: c('0xFF8000') }), item('join', { A: t('T '), B: n(21) }), item('text')]),
+  group('Animate', 290, [item('effect'), item('overlay'), item('blink'), item('rainbow'), item('moving'), item('colour'), item('mix')]),
+  group('Actions', 45, [item('notify', { V: t('HI'), C: c('0xFFFFFF') }), item('melody'), item('rotate')]),
+  group('Data', 230, [item('fetch'), item('on_mqtt'), item('get'), item('set', { V: n(0) }),
+    item('save', { V: n(1) }), item('saved'), item('sensor'), item('clock'), item('date'), item('setting'), item('remember', { V: n(5) })]),
+  group('Logic', 210, [item('controls_if'), item('logic_compare', { A: n(1), B: n(2) }), item('logic_operation'),
+    item('logic_boolean'), item('math_number'), item('math_arithmetic', { A: n(1), B: n(1) }), item('rounded', { V: n(1.6) }), item('random')]),
+] };
+const theme = Blockly.Theme.defineTheme('awtrix', { base: Blockly.Themes.Classic,
+  fontStyle: { family: 'system-ui, sans-serif', size: 11 },
+  componentStyles: { workspaceBackgroundColour: '#fffdfa', toolboxBackgroundColour: '#ffffff',
+    flyoutBackgroundColour: '#f0ebe4', flyoutOpacity: 0.97, scrollbarColour: '#cfc6ba' } });
+const workspace = Blockly.inject('blocks', { toolbox, theme, renderer: 'zelos', media: 'vendor/blockly/media/', sounds: false, trashcan: true,
+  move: { scrollbars: true, drag: true, wheel: true }, zoom: { controls: true, startScale: 0.9 } });
+
+const EXAMPLE = { blocks: { languageVersion: 0, blocks: [{ type: 'on_draw', x: 20, y: 20, inputs: { DO: { block: {
+  type: 'show', fields: { F: 'small' }, inputs: { V: { block: { type: 'clock', fields: { T: 'hhmm' } } },
+    X: n(7), Y: n(1), C: { block: { type: 'rainbow' } } } } } } }] } };
+const load = state => Blockly.serialization.workspaces.load(state, workspace);
+const state = () => Blockly.serialization.workspaces.save(workspace);
+const withBlocks = code => code + MARK + JSON.stringify(state()) + '\n';
+
+// ---- preview and saving ----
+let W = 32, H = 8, pixels = [], dirty = true, confirmName = null, loaded = null;
+const say = (message, bad) => { $('status').textContent = message; $('status').className = bad ? 'bad' : ''; };
+
+async function api(method, path, data, type) {
+  const reply = await fetch('/api/v1/' + path,
+    { method, body: data, headers: data ? { 'Content-Type': type || 'application/json' } : {} });
+  if (!reply.ok) throw new Error('Emulator answered ' + reply.status);
+  return method === 'GET' && path.startsWith('apps/script/') ? reply.text() : reply.json();
+}
+
+function paint() {
+  const canvas = $('panel'), ctx = canvas.getContext('2d'), s = 20;
+  if (canvas.width !== W * s || canvas.height !== H * s) { canvas.width = W * s; canvas.height = H * s; }
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < W * H; i++) {
+    ctx.fillStyle = pixels[i] ? '#' + pixels[i].toString(16).padStart(6, '0') : '#161616';
+    ctx.fillRect((i % W) * s, Math.floor(i / W) * s, s - 2, s - 2);
+  }
+  const it = movable().find(o => o.block.id === picked);
+  if (it) {
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(it.x * s - 1, it.y * s - 1, it.w * s, it.h * s);
+    ctx.setLineDash([]);
+  }
+}
+
+// Blocks whose position is a plain number can be dragged on the panel.
+let picked = null, drag = null;
+// Roughly how many characters a value will show.
+function length(b) {
+  if (!b) return 1;
+  if (b.type === 'text') return [...b.getFieldValue('TEXT')].length;
+  if (b.type === 'join') return length(b.getInputTargetBlock('A')) + length(b.getInputTargetBlock('B'));
+  return b.type === 'clock' && b.getFieldValue('T') === 'hhmm' ? 5 : b.type === 'setting' ? b.getFieldValue('DEF').length : 2;
+}
+function movable() {
+  const number = (b, name) => {
+    const target = b.getInputTargetBlock(name);
+    return target && target.type === 'math_number' ? target : null;
+  };
+  return workspace.getAllBlocks(true).filter(b => ['show', 'icon', 'box', 'frame', 'dot', 'ring'].includes(b.type) && b.isEnabled())
+    .flatMap(block => {
+      const bx = number(block, 'X'), by = number(block, 'Y');
+      if (!bx || !by) return [];
+      const x = Number(bx.getFieldValue('NUM')), y = Number(by.getFieldValue('NUM'));
+      const size = name => Number(number(block, name)?.getFieldValue('NUM') ?? 1);
+      const [w, h] = Gallery.sizes[block.getFieldValue('NAME')] || [8, 8];
+      let box = { x, y, w, h };
+      if (block.type === 'dot') box = { x, y, w: 1, h: 1 };
+      if (block.type === 'box' || block.type === 'frame') box = { x, y, w: size('W'), h: size('H') };
+      if (block.type === 'ring') { const r = size('R'); box = { x: x - r, y: y - r, w: 2 * r + 1, h: 2 * r + 1 }; }
+      if (block.type === 'show') {
+        const font = block.getFieldValue('F'), wide = font === 'large' || font === 'matrix-chunky8x6';
+        const chars = length(block.getInputTargetBlock('V'));
+        box = { x, y, w: Math.max(1, chars * (wide ? 6 : 4) - 1), h: wide ? 7 : 5 };
+      }
+      return [{ block, bx, by, px: x, py: y, ...box }];
+    });
+}
+function move(it, x, y) {
+  it.bx.setFieldValue(x, 'NUM');
+  it.by.setFieldValue(y, 'NUM');
+  paint();
+}
+const panel = $('panel');
+const cell = e => {
+  const r = panel.getBoundingClientRect();
+  return { x: Math.floor((e.clientX - r.left - panel.clientLeft) / panel.clientWidth * W), y: Math.floor((e.clientY - r.top - panel.clientTop) / panel.clientHeight * H) };
+};
+panel.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  panel.focus();
+  const p = cell(e);
+  // The last block drawn lies on top.
+  const hit = movable().reverse().find(o => p.x >= o.x && p.x < o.x + o.w && p.y >= o.y && p.y < o.y + o.h);
+  picked = hit ? hit.block.id : null;
+  workspace.highlightBlock(picked);
+  if (hit) { drag = { dx: p.x - hit.px, dy: p.y - hit.py }; panel.setPointerCapture(e.pointerId); }
+  paint();
+});
+panel.addEventListener('pointermove', e => {
+  const it = drag && movable().find(o => o.block.id === picked);
+  if (!it) return;
+  const p = cell(e);
+  if (p.x - drag.dx !== it.px || p.y - drag.dy !== it.py) move(it, p.x - drag.dx, p.y - drag.dy);
+});
+panel.addEventListener('pointerup', () => drag = null);
+panel.addEventListener('keydown', e => {
+  const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const it = way && movable().find(o => o.block.id === picked);
+  if (it) { e.preventDefault(); move(it, it.px + way[0], it.py + way[1]); }
+});
+
+async function tick() {
+  try {
+    if (dirty) {
+      dirty = false;
+      const r = await api('PUT', 'apps/script/' + PREVIEW, Demo.apply(generate(Demo.enabled())), 'text/plain');
+      say(r.error ? `Script error, line ${r.error.line}: ${r.error.message}` : 'Drag blocks into "draw on the panel". Drag text or shapes on the panel to move them.', !!r.error);
+    }
+    await api('PUT', 'apps/active', JSON.stringify({ name: PREVIEW, fast: true })).catch(() => {});
+    await new Promise(r => setTimeout(r, 80));
+    const d = await api('GET', 'display/screen');
+    W = d.width; H = d.height; pixels = d.pixels;
+    paint();
+    // Errors that only show up while running, for example comparing text with a number.
+    const app = (await api('GET', 'apps')).find(a => a.name === PREVIEW);
+    if (app && app.error) say(`Script error, line ${app.error.line}: ${app.error.message}`, true);
+  } catch (e) {
+    say(e.message + '. Is the emulator running?', true);
+    dirty = true;
+  }
+  setTimeout(tick, 250);
+}
+
+let timer;
+function regenerate() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const code = generate();
+    if (code !== $('code').textContent) { $('code').textContent = code; Demo.update(code); dirty = true; }
+    localStorage.awtrixBlocks = JSON.stringify(state());
+  }, 80);
+}
+workspace.addChangeListener(e => { if (!e.isUiEvent) regenerate(); });
+
+async function fillOpen() {
+  const options = [new Option('choose…', '')];
+  for (const app of await api('GET', 'apps')) {
+    if (app.origin !== 'script' || app.name === PREVIEW) continue;
+    const code = await api('GET', 'apps/script/' + app.name);
+    if (code.includes('\n' + MARK)) options.push(new Option(app.name, app.name));
+  }
+  $('open').replaceChildren(...options);
+}
+$('open').addEventListener('change', async e => {
+  const name = e.target.value;
+  if (!name) return;
+  const code = await api('GET', 'apps/script/' + name);
+  load(JSON.parse(code.slice(code.indexOf('\n' + MARK) + MARK.length + 1)));
+  $('name').value = loaded = name;
+});
+$('new').addEventListener('click', () => { loaded = null; $('name').value = 'myblocks'; load(EXAMPLE); });
+$('save').addEventListener('click', async () => {
+  const name = $('name').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name) || name === PREVIEW) return say('Use letters, digits, _ or - in the name.', true);
+  if (name !== loaded && confirmName !== name && (await api('GET', 'apps')).some(a => a.name === name)) {
+    confirmName = name;
+    return say(`"${name}" already exists. Press Save again to replace it.`, true);
+  }
+  const r = await api('PUT', 'apps/script/' + name, withBlocks(generate()), 'text/plain');
+  loaded = name;
+  confirmName = null;
+  await fillOpen();
+  say(r.error ? `Saved, but line ${r.error.line}: ${r.error.message}` : `Saved "${name}" in the emulator.`, !!r.error);
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(generate()); say('Script copied.'); }
+  catch (e) { say('Could not copy. Open "Script" below and copy it from there.', true); }
+});
+
+try { load(localStorage.awtrixBlocks ? JSON.parse(localStorage.awtrixBlocks) : EXAMPLE); } catch (e) { load(EXAMPLE); }
+$('code').textContent = generate();
+Demo.mount($('demo'), () => dirty = true);
+Demo.update($('code').textContent);
+Gallery.refresh().catch(() => {});
+
+// ---- put data and icons on the panel ----
+function appendTo(type, block, isSame = () => true) {
+  let top = workspace.getTopBlocks(true).find(b => b.type === type && isSame(b));
+  if (!top) top = Blockly.serialization.blocks.append({ type, x: 20, y: 20 + workspace.getBlocksBoundingBox().bottom }, workspace);
+  const added = Blockly.serialization.blocks.append(block, workspace);
+  const input = top.getInput('DO').connection;
+  let last = input.targetBlock();
+  while (last && last.getNextBlock()) last = last.getNextBlock();
+  (last ? last.nextConnection : input).connect(added.previousConnection);
+  return added;
+}
+// The first free column to the right of what is already there, or the left edge when full.
+function freeColumn(start) {
+  const right = Math.max(start, ...movable().map(o => o.x + o.w + 1));
+  return right > W - 7 ? start : right;
+}
+function choose(block) { picked = block.id; workspace.highlightBlock(picked); $('panel').focus(); paint(); }
+
+$('gallery-open').addEventListener('click', () => Gallery.open(name =>
+  choose(appendTo('on_draw', { type: 'icon', fields: { NAME: name }, inputs: { X: n(freeColumn(0)), Y: n(0) } })), W, H));
+
+const showKind = () => document.querySelectorAll('#place [data-for]').forEach(l => l.hidden = l.dataset.for !== $('p-kind').value);
+$('p-kind').addEventListener('change', showKind);
+showKind();
+$('place-open').addEventListener('click', () => { $('place').returnValue = ''; $('place').showModal(); });
+$('place').addEventListener('close', () => {
+  if ($('place').returnValue !== 'ok') return;
+  const kind = $('p-kind').value;
+  let show;
+  if (kind === 'http') {
+    const name = id($('p-field').value || 'data'), every = Math.max(1, Math.round(Number($('p-every').value)) || 300);
+    appendTo('every', { type: 'fetch', fields: { URL: $('p-url').value.trim(), FIELD: $('p-field').value.trim(), VAR: name } },
+      b => b.getFieldValue('S') === every).getRootBlock().setFieldValue(every, 'S');
+    show = { type: 'get', fields: { VAR: name } };
+  } else if (kind === 'mqtt') {
+    const topic = $('p-topic').value.trim(), name = id(topic.split('/').pop());
+    Blockly.serialization.blocks.append({ type: 'on_mqtt', x: 20, y: 20 + workspace.getBlocksBoundingBox().bottom,
+      fields: { TOPIC: topic, VAR: name } }, workspace);
+    show = { type: 'get', fields: { VAR: name } };
+  } else if (kind === 'sensor') show = { type: 'sensor', fields: { S: $('p-sensor').value } };
+  else if (kind === 'saved') show = { type: 'saved', fields: { KEY: $('p-saved').value } };
+  else show = { type: 'clock', fields: { T: 'hhmm' } };
+  const join = (A, B) => ({ type: 'join', inputs: { A, B } });
+  if ($('p-after').value) show = join({ block: show }, t($('p-after').value));
+  if ($('p-before').value) show = join(t($('p-before').value), { block: show });
+  choose(appendTo('on_draw', { type: 'show', fields: { F: 'small' },
+    inputs: { V: { block: show }, X: n(freeColumn(1)), Y: n(1), C: c('0x00FF00') } }));
+  if (['http', 'mqtt', 'sensor'].includes(kind)) Demo.turnOn();
+});
+fillOpen().catch(() => {});
+tick();
+</script>

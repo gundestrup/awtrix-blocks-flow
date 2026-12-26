@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AWTRIX: display and script</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; }
+  iframe { border: 0; width: 100%; }
+  #display { height: 40%; border-bottom: 3px solid #b04a12; }
+  #script { flex: 1; }
+</style>
+<!-- The emulator must be running (./start.sh). Drag a frame's scrollbar if something is out of view. -->
+<iframe id="display" title="Display" src="http://127.0.0.1:8080/#/"></iframe>
+<iframe id="script" title="Scripts" src="http://127.0.0.1:8080/#/scripts"></iframe>
