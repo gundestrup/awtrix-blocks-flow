@@ -24,6 +24,18 @@ with or without the clock. Unofficial, not affiliated with AWTRIX, Ulanzi or LaM
 - **Demo data**: try web, MQTT and sensor data with made-up values
 - **Emulator**: the clock's own software in Docker, so the picture is drawn by the real code
 
+## Why Docker?
+
+The pages are plain HTML and JavaScript, but they do not draw the preview themselves. They send your
+script to the clock's own firmware, which runs it and sends back the pixels. That firmware is written
+in C++ and cannot run in a web page as it is, so Docker builds and runs a Linux version of it on your
+computer.
+
+This way the preview is drawn by the same code as on the clock, not by a JavaScript imitation that
+could drift from it. It is still not identical: memory limits and hardware features differ.
+
+Without the emulator there is no live preview, and you cannot save scripts or add icons.
+
 ## Set up (once)
 
 You need Docker, Git and Python 3. Tested on macOS with Apple silicon.
