@@ -24,7 +24,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Refuse other websites: wrong Host (DNS rebinding) or foreign Origin.
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
-        if host not in HOSTS or (origin and origin != f"http://{host}"):  # NOSONAR: this computer only
+        if host not in HOSTS or (origin and origin != f"http://{host}"):
             return self.send_error(403)
         # No ".." segments, plain or percent-encoded: they would climb out of the allowed prefixes.
         path = urllib.parse.unquote(self.path.split("?", 1)[0])
@@ -75,4 +75,4 @@ if __name__ == "__main__":
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
     handler = functools.partial(Handler, directory=here)
     print(f"Editor: http://127.0.0.1:{PORT}/editor.html")
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler).serve_forever()  # NOSONAR: this computer only
+    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler).serve_forever()
