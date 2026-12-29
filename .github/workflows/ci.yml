@@ -1,0 +1,67 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov and DeepSource coverage uploads
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: ./scripts/release-notes.sh # VERSION and CHANGELOG.md agree
+      - run: pip install coverage==7.18.1
+      - run: ./scripts/coverage.sh
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./coverage/python.xml,./coverage/js.lcov
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: false
+      - name: Report coverage to DeepSource
+        continue-on-error: true
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/deepsource"
+          curl --proto '=https' --tlsv1.2 -fsSL https://cli.deepsource.com/install -o "$RUNNER_TEMP/deepsource/install.sh"
+          BINDIR="$RUNNER_TEMP/deepsource" sh "$RUNNER_TEMP/deepsource/install.sh"
+          "$RUNNER_TEMP/deepsource/deepsource" report --analyzer test-coverage --key python \
+            --value-file ./coverage/python.xml --commit "$COMMIT" --use-oidc
+          "$RUNNER_TEMP/deepsource/deepsource" report --analyzer test-coverage --key javascript \
+            --value-file ./coverage/js.lcov --commit "$COMMIT" --use-oidc
+
+  sonar:
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: pip install coverage==7.18.1
+      - run: ./scripts/coverage.sh
+      - name: SonarCloud scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io

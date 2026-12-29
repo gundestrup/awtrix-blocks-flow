@@ -1,0 +1,9 @@
+# A project .semgrepignore replaces Semgrep's default list, so the usual entries are repeated.
+.git
+node_modules/
+.venv/
+coverage/
+tests/
+web/vendor/
+awtrix-ng/
+docs/assets/

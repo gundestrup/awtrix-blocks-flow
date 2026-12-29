@@ -1,0 +1,5 @@
+# CodeFactor: exclude vendored assets and generated output.
+exclude:
+  - "web/vendor/**"
+  - "coverage/**"
+  - "docs/assets/**"

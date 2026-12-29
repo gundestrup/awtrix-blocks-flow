@@ -105,3 +105,6 @@ const Demo = (() => {
     },
     turnOn() { if (!enabled()) { values.on = true; draw(); store(); } } };
 })();
+
+// Node (the tests) loads this file as a module; browsers skip this line.
+if (typeof module !== "undefined") module.exports = Demo;

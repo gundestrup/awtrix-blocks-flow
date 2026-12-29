@@ -2,3 +2,6 @@
 awtrix-ng/
 .DS_Store
 __pycache__/
+coverage/
+.coverage
+node_modules/
