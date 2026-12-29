@@ -175,13 +175,13 @@ const Gallery = (() => {
     } catch (e) { if (ticket === asked) say(e.message, true); }
   }
 
-  const restart = () => { page = 0; show(); };
+  const restart = () => { page = 0; void show(); };
   let typing;
   q('.gsearch').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(restart, 300); });
   q('.ganim').addEventListener('change', restart);
   dialog.querySelectorAll('[data-source]').forEach(b => b.onclick = () => { source = b.dataset.source; restart(); });
-  q('.gprev').onclick = () => { page--; show(); };
-  q('.gnext').onclick = () => { page++; show(); };
+  q('.gprev').onclick = () => { page--; void show(); };
+  q('.gnext').onclick = () => { page++; void show(); };
   q('.gclose').onclick = () => dialog.close();
   q('.gkey input').value = localStorage.awtrixHubKey || '';
   q('.gkey input').addEventListener('change', e => localStorage.awtrixHubKey = e.target.value.trim());

@@ -3,7 +3,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AWTRIX text editor</title>
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 16px; background: #f5f3ef; color: #222; }
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #f5f3ef; color: #222;
+         display: flex; gap: 16px; align-items: flex-start; }
   canvas { display: block; width: 100%; max-width: 960px; background: #000; cursor: text;
            border-radius: 6px; touch-action: none; }
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
@@ -11,7 +12,6 @@
   textarea { width: 100%; max-width: 960px; box-sizing: border-box; height: 300px;
              font: 13px ui-monospace, Menlo, monospace; white-space: pre; }
   #status { min-height: 1.4em; }
-  body { display: flex; gap: 16px; align-items: flex-start; }
   nav { flex: 0 0 150px; }
   nav h3 { font-size: 12px; text-transform: uppercase; margin: 12px 0 6px; display: flex; justify-content: space-between; }
   nav ul { list-style: none; margin: 0; padding: 0; }
@@ -47,9 +47,9 @@
 <div id="status"></div>
 <div id="demo"></div>
 <div class="tabs"><button id="codeTab" class="on">Code</button><button id="dataTab">Data</button></div>
-<textarea id="code" spellcheck="false"></textarea>
+<textarea id="code" aria-label="Script code" spellcheck="false"></textarea>
 <div id="dataView" hidden>
-  <textarea id="data" spellcheck="false"></textarea>
+  <textarea id="data" aria-label="Stored data" spellcheck="false"></textarea>
   <div class="bar">
     <button id="saveData">Save data</button> <button id="reloadData">Reload</button>
     <span>What the saved script keeps with store.set(). Saving restarts it.</span>

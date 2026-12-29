@@ -1,7 +1,7 @@
 // Demo data: lets the preview answer http.get, mqtt.subscribe and sensor.* with made-up values.
 // Only the preview script is changed. The script you save or copy keeps using the real sources.
 const Demo = (() => {
-  const RANGE = /(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)/;
+  const RANGE = /(-?\d{1,15}(?:\.\d{1,15})?)\.\.(-?\d{1,15}(?:\.\d{1,15})?)/;
   const STRING = `"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'`;
   const SENSORS = { temperature: '18..24', humidity: '40..60', pressure: '990..1025', light: '0..100', battery: '80', battery_volts: '4.1' };
   const quote = s => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';

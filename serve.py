@@ -4,6 +4,7 @@ import functools
 import http.server
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PORT = 8081
@@ -20,13 +21,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if host not in HOSTS or (origin and origin != f"http://{host}"):
             return self.send_error(403)
+        # No ".." segments, plain or percent-encoded: they would climb out of the allowed prefixes.
+        path = urllib.parse.unquote(self.path.split("?", 1)[0])
+        if ".." in path.split("/"):
+            return self.send_error(404)
         icon_file = self.command == "GET" and self.path.startswith("/ICONS/")
         if not (self.path.startswith("/api/v1/") or icon_file):
             if self.command != "GET":
                 return self.send_error(405)
             if self.path == "/":
                 self.path = "/editor.html"
-            if self.path not in PAGES and not (self.path.startswith(VENDOR) and ".." not in self.path):
+            if self.path not in PAGES and not self.path.startswith(VENDOR):
                 return self.send_error(404)
             return super().do_GET()
 
@@ -35,7 +40,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if body:
             request.add_header("Content-Type", self.headers.get("Content-Type", "text/plain"))
         try:
-            with urllib.request.urlopen(request, timeout=10) as reply:
+            # The URL starts with the fixed http EMULATOR address, so no file: or custom scheme.
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            with urllib.request.urlopen(request, timeout=10) as reply:  # nosec B310
                 status, kind, data = reply.status, reply.headers.get("Content-Type"), reply.read()
         except urllib.error.HTTPError as error:
             status, kind, data = error.code, error.headers.get("Content-Type"), error.read()
