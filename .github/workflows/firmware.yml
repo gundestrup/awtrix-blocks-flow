@@ -1,0 +1,80 @@
+# Once a week: if awtrix-ng has a newer release, build it, test it and open a pull request.
+# Opening it needs: Settings -> Actions -> General ->
+# "Allow GitHub Actions to create and approve pull requests".
+name: firmware
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      build_anyway:
+        description: Build and test even when there is no newer release
+        type: boolean
+        default: false
+  # Changes to how the emulator is built are tested too.
+  pull_request:
+    paths: [FIRMWARE_VERSION, Dockerfile, start.sh, scripts/setup.sh, scripts/smoke.py, .github/workflows/firmware.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # push the update branch
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Look for a newer release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BUILD_ANYWAY: ${{ inputs.build_anyway }}
+        run: |
+          current=$(cat FIRMWARE_VERSION)
+          latest=$current
+          if [ "$EVENT" != pull_request ]; then
+            latest=$(gh api repos/Blueforcer/awtrix-ng/releases/latest --jq .tag_name)
+          fi
+          echo "$latest" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Unexpected tag: $latest" >&2; exit 1; }
+          new=false build=false
+          [ "$latest" = "$current" ] || new=true
+          # An update that already waits in a pull request is not built again.
+          if [ "$new" = true ] && git ls-remote --exit-code origin "refs/heads/firmware/$latest" >/dev/null; then new=false; fi
+          if [ "$new" = true ] || [ "$EVENT" = pull_request ] || [ "$BUILD_ANYWAY" = true ]; then build=true; fi
+          { echo "latest=$latest"; echo "new=$new"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+          echo "$latest" > FIRMWARE_VERSION
+
+      - name: Build the emulator
+        if: steps.release.outputs.build == 'true'
+        run: ./scripts/setup.sh
+
+      - name: Test it with serve.py
+        if: steps.release.outputs.build == 'true'
+        run: python3 scripts/smoke.py
+
+      - name: Show the emulator log
+        if: failure()
+        run: docker logs --tail 100 awtrix-emulator || true
+
+      - name: Open a pull request
+        if: steps.release.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.latest }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "firmware/$VERSION"
+          git commit -m "Update the emulator firmware to $VERSION" FIRMWARE_VERSION
+          git push origin "firmware/$VERSION"
+          gh pr create --base main --head "firmware/$VERSION" \
+            --title "Update the emulator firmware to $VERSION" \
+            --body "Release notes: https://github.com/Blueforcer/awtrix-ng/releases/tag/$VERSION
+
+          The emulator was built from this release and passed scripts/smoke.py. That does not try the
+          pages in a browser. After merging: git pull, then ./scripts/setup.sh"

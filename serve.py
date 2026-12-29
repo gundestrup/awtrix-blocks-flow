@@ -3,15 +3,20 @@
 import functools
 import http.server
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 
 PORT = 8081
-EMULATOR = "http://127.0.0.1:8080"
+# Plain HTTP is fine here: both ends are this computer, and the emulator has no HTTPS.
+EMULATOR = "http://127.0.0.1:8080"  # NOSONAR
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 PAGES = {"/editor.html", "/side-by-side.html", "/blocks.html", "/style.css", "/gallery.js", "/demo.js"}
 VENDOR = "/vendor/blockly/"
+# What may be passed on to the emulator: its API and stored icons, in URL characters only.
+FORWARD = re.compile(r"/(api/v1|ICONS)/[A-Za-z0-9_.~!'()*%/-]*")
+QUERY = re.compile(r"[A-Za-z0-9_.~%=&+-]*")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -35,8 +40,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_error(404)
             return super().do_GET()
 
+        target, _, query = self.path.partition("?")
+        allowed, parameters = FORWARD.fullmatch(target), QUERY.fullmatch(query)
+        if not (allowed and parameters):
+            return self.send_error(404)
+        url = EMULATOR + allowed.group() + ("?" + parameters.group() if query else "")
+
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        request = urllib.request.Request(EMULATOR + self.path, data=body or None, method=self.command)
+        request = urllib.request.Request(url, data=body or None, method=self.command)
         if body:
             request.add_header("Content-Type", self.headers.get("Content-Type", "text/plain"))
         try:
@@ -63,5 +74,5 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
     handler = functools.partial(Handler, directory=here)
-    print(f"Editor: http://127.0.0.1:{PORT}/editor.html")
+    print(f"Editor: http://127.0.0.1:{PORT}/editor.html")  # NOSONAR: this computer only
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler).serve_forever()

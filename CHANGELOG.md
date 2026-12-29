@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/setup.sh` builds the firmware release named in `FIRMWARE_VERSION`.
+- A weekly workflow builds and tests a newer firmware release and opens a pull
+  request for it.
+- `scripts/smoke.py` checks `serve.py` against the running emulator.
+
+### Changed
+
+- The README says why Docker is needed.
+
+### Security
+
+- The Docker image runs as an ordinary user. Run `./scripts/setup.sh` to move to it.
+- `serve.py` passes on only API and icon addresses made of URL characters.
+
 ## [0.1.0] - 2026-12-29
 
 First numbered version.

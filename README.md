@@ -36,27 +36,19 @@ could drift from it. It is still not identical: memory limits and hardware featu
 
 Without the emulator there is no live preview, and you cannot save scripts or add icons.
 
-## Set up (once)
+## Set up
 
 You need Docker, Git and Python 3. Tested on macOS with Apple silicon.
 
 ```bash
-git clone https://github.com/Blueforcer/awtrix-ng
+./scripts/setup.sh
 ```
 
-```bash
-git -C awtrix-ng checkout 8137cee
-```
+This fetches the [AWTRIX NG](https://github.com/Blueforcer/awtrix-ng) release named in
+[FIRMWARE_VERSION](FIRMWARE_VERSION), builds it and starts the emulator. The first time takes a while.
 
-```bash
-docker build -t awtrix-linux-dev - < Dockerfile
-```
-
-```bash
-docker run --rm -v "$PWD/awtrix-ng":/repo -w /repo awtrix-linux-dev bash -c "pio pkg install -e native && cmake --preset host && cmake --build --preset host --target awtrix-linux"
-```
-
-`8137cee` (firmware 1.3.0) is the version this was built and tested with.
+To update, run `git pull` and then `./scripts/setup.sh` again. Saved scripts, icons and settings are
+kept. A weekly check proposes newer firmware releases; updating the clock itself is a separate step.
 
 ## Start
 

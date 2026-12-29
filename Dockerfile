@@ -5,4 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/pio && /opt/pio/bin/pip install --no-cache-dir platformio
 ENV PATH=/opt/pio/bin:$PATH
+# Run as an ordinary user. /data exists and is theirs, so a new data volume is too.
+RUN useradd --create-home awtrix && mkdir /data && chown awtrix:awtrix /data
+USER awtrix
 WORKDIR /repo

@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: "24"
       - run: ./scripts/release-notes.sh # VERSION and CHANGELOG.md agree
-      - run: pip install coverage==7.18.1
+      - run: 'pip install --only-binary :all: coverage==7.18.1'
       - run: ./scripts/coverage.sh
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - run: pip install coverage==7.18.1
+      - run: 'pip install --only-binary :all: coverage==7.18.1'
       - run: ./scripts/coverage.sh
       - name: SonarCloud scan
         if: env.SONAR_TOKEN != ''

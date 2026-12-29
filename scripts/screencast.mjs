@@ -2,7 +2,8 @@
 // Run it through scripts/screencast.sh, which starts the emulator and serve.py.
 // No packages needed: Node's own WebSocket talks to Chrome.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -12,7 +13,8 @@ const BASE = 'http://127.0.0.1:8081/';
 const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const FRAME_MS = 200;
 
-const profile = join(out, 'profile');
+// Chrome's own folder: nothing from the command line goes into Chrome's arguments.
+const profile = mkdtempSync(join(tmpdir(), 'awtrix-chrome-'));
 const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
   '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const exited = new Promise(done => chrome.on('exit', done));
@@ -197,4 +199,5 @@ try {
   socket?.close();
   chrome.kill();
   await exited;
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 }

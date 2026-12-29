@@ -38,6 +38,31 @@ The repository secrets are `SEMGREP_APP_TOKEN` and `SONAR_TOKEN`. Codecov and De
 need no secret. In SonarCloud, Automatic Analysis must be off
 (Administration → Analysis Method), or the scan from CI is rejected.
 
+## Firmware version
+
+`FIRMWARE_VERSION` names the awtrix-ng release the emulator is built from, and
+`./scripts/setup.sh` builds it.
+
+The [firmware workflow](../.github/workflows/firmware.yml) runs every Monday. If there is a newer
+release, it builds it, runs `scripts/smoke.py` against it and opens a pull request that changes
+`FIRMWARE_VERSION`. If the build or the test fails, the run fails and no pull request is opened.
+
+- It may only open pull requests when **Settings → Actions → General → Allow GitHub Actions to create
+  and approve pull requests** is on.
+- GitHub does not start the other checks on a pull request that a workflow opened. Close and reopen
+  it to run them.
+- To try the workflow without a new release, run it by hand with "Build and test even when there is
+  no newer release".
+
+The smoke test also works on your own computer, with the emulator running. It saves a script called
+`smoke-test` and removes it again:
+
+```bash
+python3 scripts/smoke.py
+```
+
+The test does not open the pages in a browser, so try them after a firmware update.
+
 ## Screencast
 
 The animation in the README is made from the real pages:

@@ -26,7 +26,7 @@ if curl -s -o /dev/null http://127.0.0.1:8080 || curl -s -o /dev/null http://127
 fi
 
 docker run -d --name "$name" -p 127.0.0.1:8080:8080 \
-  -v "$PWD/awtrix-ng":/repo:ro --tmpfs /data -w /repo awtrix-linux-dev \
+  -v "$PWD/awtrix-ng":/repo:ro -w /repo awtrix-linux-dev \
   ./build/host/awtrix-linux --data /data --port 8080 --width 32 --height 8 \
   --webui /repo/webui/index.html --lan --listen 0.0.0.0 >/dev/null
 emulator=yes

@@ -76,6 +76,13 @@ class ServeTest(unittest.TestCase):
                      "/ICONS/..%2f..%2fapi", "/api/v1/../secret"):
             self.assertEqual(self.ask("GET", path)[0], 404, path)
 
+    def test_unusual_addresses_are_not_passed_on(self):
+        for path in ("/api/v1/a;b", "/api/v1/a@example.com", "/api/v1/files?dir=<x>"):
+            self.assertEqual(self.ask("GET", path)[0], 404, path)
+        status, data = self.ask("GET", "/api/v1/files?dir=%2FICONS")
+        self.assertEqual(status, 200)
+        self.assertIn(b"/api/v1/files?dir=%2FICONS", data)
+
     def test_only_get_outside_the_api(self):
         self.assertEqual(self.ask("POST", "/editor.html", b"x")[0], 405)
 
