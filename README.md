@@ -7,7 +7,7 @@
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=gundestrup_awtrix-blocks-flow&metric=coverage)](https://sonarcloud.io/summary/new_code?id=gundestrup_awtrix-blocks-flow)
 [![DeepSource](https://app.deepsource.com/gh/gundestrup/awtrix-blocks-flow.svg/)](https://app.deepsource.com/gh/gundestrup/awtrix-blocks-flow/)
 [![CodeFactor](https://www.codefactor.io/repository/github/gundestrup/awtrix-blocks-flow/badge)](https://www.codefactor.io/repository/github/gundestrup/awtrix-blocks-flow)
-[![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
+[![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-blue.svg)](LICENSE.md)
 
 Build screens for an [AWTRIX NG](https://github.com/Blueforcer/awtrix-ng) pixel clock in the browser,
