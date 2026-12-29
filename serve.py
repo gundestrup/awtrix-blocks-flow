@@ -10,7 +10,7 @@ import urllib.request
 
 PORT = 8081
 # Plain HTTP is fine here: both ends are this computer, and the emulator has no HTTPS.
-EMULATOR = "http://127.0.0.1:8080"  # NOSONAR
+EMULATOR = "http://127.0.0.1:8080"
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 PAGES = {"/editor.html", "/side-by-side.html", "/blocks.html", "/style.css", "/gallery.js", "/demo.js"}
 VENDOR = "/vendor/blockly/"
@@ -24,7 +24,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Refuse other websites: wrong Host (DNS rebinding) or foreign Origin.
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
-        if host not in HOSTS or (origin and origin != f"http://{host}"):
+        if host not in HOSTS or (origin and origin != f"http://{host}"):  # NOSONAR: this computer only
             return self.send_error(403)
         # No ".." segments, plain or percent-encoded: they would climb out of the allowed prefixes.
         path = urllib.parse.unquote(self.path.split("?", 1)[0])
@@ -74,5 +74,5 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
     handler = functools.partial(Handler, directory=here)
-    print(f"Editor: http://127.0.0.1:{PORT}/editor.html")  # NOSONAR: this computer only
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler).serve_forever()
+    print(f"Editor: http://127.0.0.1:{PORT}/editor.html")
+    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler).serve_forever()  # NOSONAR: this computer only
